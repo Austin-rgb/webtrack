@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}— Containers{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1><span>◈</span> Containers</h1>
+</div>
+
+<div class="stat-row">
+  <div class="stat">
+    <div class="stat-value">{{ containers|length }}</div>
+    <div class="stat-label">Total Containers</div>
+  </div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;align-items:start;">
+
+  <!-- Container List -->
+  <div class="panel">
+    <div class="panel-title">All Containers</div>
+    {% if containers %}
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Name</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in containers %}
+        <tr>
+          <td><span class="id-badge">{{ c.id }}</span></td>
+          <td style="color:var(--text-hi);font-weight:500;">{{ c.name }}</td>
+          <td>
+            <div class="actions">
+              <a href="/admin/containers/{{ c.id }}" class="btn btn-ghost">Tags</a>
+              <a href="/admin/containers/{{ c.id }}/snippet" class="btn btn-link">Snippet</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">No containers yet</div>
+    {% endif %}
+  </div>
+
+  <!-- Create Form -->
+  <div class="panel">
+    <div class="panel-title">New Container</div>
+    <form action="/admin/containers/new" method="POST">
+      <div class="form-group">
+        <label for="name">Container Name</label>
+        <input type="text" id="name" name="name" placeholder="e.g. My Website" required />
+        <span class="hint">A label to identify this website or project.</span>
+      </div>
+      <div style="margin-top:1.25rem;">
+        <button type="submit" class="btn btn-primary">+ Create Container</button>
+      </div>
+    </form>
+  </div>
+
+</div>
+{% endblock %}
