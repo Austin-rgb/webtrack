@@ -13,7 +13,7 @@
     <select name="containerId" onchange="this.form.submit()">
       <option value="">All Containers</option>
       {% for c in containers %}
-      <option value="{{ c.id }}" {% if selected == c.id %}selected{% endif %}>{{ c.name }} ({{ c.id }})</option>
+      <option value="{{ c.id }}" {% if selected==c.id %}selected{% endif %}>{{ c.name }} ({{ c.id }})</option>
       {% endfor %}
     </select>
   </div>
@@ -51,22 +51,24 @@
       <tr>
         <td><span class="id-badge">{{ t.id }}</span></td>
         <td><code>{{ t.event }}</code></td>
-        <td><span class="id-badge">{{ t.containerId }}</span></td>
+        <td><span class="id-badge">{{ t.container_id }}</span></td>
         <td>
-          <span class="timestamp">{{ t.receivedAt[:19].replace('T',' ') }}</span>
+          <span class="timestamp">{{ t.received_at }}</span>
         </td>
         <td>
           <details style="cursor:pointer;">
             <summary style="font-family:var(--mono);font-size:.7rem;color:var(--text-dim);list-style:none;">
               ▸ data
             </summary>
-            <pre style="font-family:var(--mono);font-size:.7rem;color:var(--text);background:var(--bg);border:1px solid var(--border);padding:.6rem;margin-top:.4rem;overflow-x:auto;border-radius:2px;white-space:pre-wrap;word-break:break-all;">{{ t.data | tojson(indent=2) }}</pre>
+            <pre
+              style="font-family:var(--mono);font-size:.7rem;color:var(--text);background:var(--bg);border:1px solid var(--border);padding:.6rem;margin-top:.4rem;overflow-x:auto;border-radius:2px;white-space:pre-wrap;word-break:break-all;">{{ t.data }}</pre>
           </details>
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+  {% include 'pagination.html' %}
   {% else %}
   <div class="empty">No events tracked yet</div>
   {% endif %}

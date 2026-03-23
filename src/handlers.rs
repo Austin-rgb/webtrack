@@ -1,12 +1,76 @@
-use actix_web::{HttpResponse, Responder, delete, get, post, put, web};
+use std::future::{Ready, ready};
+
+use actix_web::{
+    Error, FromRequest, HttpResponse, Responder, delete, get, post, put,
+    web::{self, Query},
+};
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::models::AppState;
+use crate::{
+    models::AppState,
+    pagination::PaginationRequest,
+    service::{NewTag, NewTrack, TagUpdate},
+};
+
+#[derive(Deserialize)]
+struct SafePaginationRequest {
+    page: Option<String>,
+    limit: Option<String>,
+}
+
+impl FromRequest for PaginationRequest {
+    type Error = Error;
+
+    type Future = Ready<Result<Self, Self::Error>>;
+
+    fn from_request(
+        req: &actix_web::HttpRequest,
+        payload: &mut actix_web::dev::Payload,
+    ) -> Self::Future {
+        let safe_pagination_request: Query<SafePaginationRequest> =
+            Query::from_query(req.query_string()).unwrap();
+
+        let spg = safe_pagination_request.into_inner();
+        let limit = if let Some(limit) = spg.limit {
+            match limit.parse::<u32>() {
+                Ok(v) => {
+                    if v < 1000 {
+                        v
+                    } else {
+                        1000
+                    }
+                }
+                Err(_) => 100,
+            }
+        } else {
+            100
+        };
+        let page = if let Some(limit) = spg.page {
+            match limit.parse::<u32>() {
+                Ok(v) => v,
+                Err(_) => 0,
+            }
+        } else {
+            0
+        };
+        ready(Ok(Self { limit, page }))
+    }
+}
 
 #[get("/containers")]
-async fn list_containers(data: web::Data<AppState>) -> impl Responder {
-    let res = data.service.list_containers().await;
-    HttpResponse::Ok().json(res.unwrap())
+async fn list_containers(
+    data: web::Data<AppState>,
+    pagination: PaginationRequest,
+) -> impl Responder {
+    let res = match data.service.list_containers(pagination).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error in listing containers: {}", e);
+            return HttpResponse::InternalServerError().finish();
+        }
+    };
+    HttpResponse::Ok().json(res.0)
 }
 
 #[post("/containers")]
@@ -35,30 +99,24 @@ async fn get_container(data: web::Data<AppState>, path: web::Path<String>) -> im
 }
 
 #[get("/containers/{cid}/tags")]
-async fn list_tags(data: web::Data<AppState>, path: web::Path<String>) -> impl Responder {
-    let tags = data.service.list_tags(&path).await.unwrap();
-    HttpResponse::Ok().json(tags)
+async fn list_tags(
+    data: web::Data<AppState>,
+    path: web::Path<String>,
+    pagination: PaginationRequest,
+) -> impl Responder {
+    let tags = data.service.list_tags(&path, pagination).await.unwrap();
+    HttpResponse::Ok().json(tags.0)
 }
 
 #[post("/containers/{cid}/tags")]
 async fn create_tag(
     data: web::Data<AppState>,
     path: web::Path<String>,
-    body: web::Json<Value>,
+    body: web::Json<NewTag>,
 ) -> impl Responder {
     let tag = data
         .service
-        .create_tag(
-            path.into_inner(),
-            body.get("name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            body.get("event")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            body.get("conditions").cloned(),
-            body.get("action").cloned(),
-        )
+        .create_tag(path.into_inner(), body.into_inner())
         .await
         .unwrap();
 
@@ -66,33 +124,27 @@ async fn create_tag(
 }
 
 #[get("/containers/{cid}/config")]
-async fn get_config(data: web::Data<AppState>, path: web::Path<String>) -> impl Responder {
-    let tags = data.service.list_tags(&path).await.unwrap();
+async fn get_config(
+    data: web::Data<AppState>,
+    path: web::Path<String>,
+    pagination: PaginationRequest,
+) -> impl Responder {
+    let tags = data.service.list_tags(&path, pagination).await.unwrap();
 
     HttpResponse::Ok()
         .insert_header(("Access-Control-Allow-Origin", "*"))
-        .json(serde_json::json!({ "tags": tags }))
+        .json(tags.0)
 }
 
 #[put("/tags/{tid}")]
 async fn update_tag(
     data: web::Data<AppState>,
     path: web::Path<String>,
-    body: web::Json<Value>,
+    body: web::Json<TagUpdate>,
 ) -> impl Responder {
     let tag = data
         .service
-        .update_tag(
-            &path,
-            body.get("name")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            body.get("event")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            body.get("conditions").cloned(),
-            body.get("action").cloned(),
-        )
+        .update_tag(&path, body.into_inner())
         .await
         .unwrap();
 
@@ -114,7 +166,7 @@ async fn delete_tag(data: web::Data<AppState>, path: web::Path<String>) -> impl 
 }
 
 #[post("/track")]
-async fn track(data: web::Data<AppState>, body: web::Json<Value>) -> impl Responder {
+async fn track(data: web::Data<AppState>, body: web::Json<NewTrack>) -> impl Responder {
     data.service.create_track(body.into_inner()).await;
 
     HttpResponse::Created()
@@ -126,11 +178,11 @@ async fn track(data: web::Data<AppState>, body: web::Json<Value>) -> impl Respon
 async fn list_tracks(
     data: web::Data<AppState>,
     query: web::Query<std::collections::HashMap<String, String>>,
+    pagination: PaginationRequest,
 ) -> impl Responder {
     let cid = query.get("containerId").map(|s| s.as_str());
 
-    let mut tracks = data.service.list_tracks(cid).await.unwrap();
-    tracks.reverse();
+    let tracks = data.service.list_tracks(cid, pagination).await.unwrap();
 
-    HttpResponse::Ok().json(tracks)
+    HttpResponse::Ok().json(tracks.0)
 }

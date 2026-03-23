@@ -3,10 +3,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::QueryBuilder;
 use sqlx::SqlitePool;
+use sqlx::prelude::FromRow;
 use std::sync::Arc;
 use tokio::sync::{Mutex, Notify};
 
 use uuid::Uuid;
+
+use crate::paginate;
+use crate::pagination::Paginated;
+use crate::pagination::PaginationRequest;
+use crate::pagination::PaginationResponse;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Container {
@@ -14,35 +20,50 @@ pub struct Container {
     name: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct Tag {
     id: String,
     container_id: String,
     name: String,
     event: String,
-    conditions: Value,
-    action: Value,
+    conditions: String,
+    action: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, FromRow)]
+pub struct NewTag {
+    name: String,
+    event: String,
+    conditions: String,
+    action: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, FromRow)]
+pub struct TagUpdate {
+    name: Option<String>,
+    event: Option<String>,
+    conditions: Option<String>,
+    action: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
 pub struct Track {
     id: String,
     container_id: String,
     event: String,
     timestamp: f64,
-    data: Value,
+    data: String,
     received_at: String,
 }
 
-#[derive(Debug)]
-struct TrackRow {
-    id: String,
+#[derive(Deserialize)]
+pub struct NewTrack {
     container_id: String,
     event: String,
     timestamp: f64,
-    data_json: String,
-    received_at: String,
+    data: String,
 }
+
 pub struct Service {
     pool: SqlitePool,
     tracks_buffer: Arc<Mutex<Vec<Track>>>,
@@ -80,33 +101,47 @@ impl Service {
         Ok(row)
     }
 
-    pub async fn list_containers(&self) -> Result<Vec<Container>, sqlx::Error> {
-        let rows = sqlx::query_as!(Container, "SELECT id, name FROM containers")
-            .fetch_all(&self.pool)
+    pub async fn list_containers(
+        &self,
+        pagination: PaginationRequest,
+    ) -> Result<Paginated<Container>, sqlx::Error> {
+        let count = sqlx::query_scalar!("SELECT COUNT(*) FROM containers")
+            .fetch_one(&self.pool)
             .await?;
+        let rows = sqlx::query_as!(
+            Container,
+            "SELECT id, name FROM containers LIMIT ?",
+            pagination.limit
+        )
+        .fetch_all(&self.pool)
+        .await?;
 
-        Ok(rows)
+        Ok(Paginated(
+            rows,
+            PaginationResponse::new(count as u32, pagination),
+        ))
     }
 
     pub async fn create_tag(
         &self,
         container_id: String,
-        name: Option<String>,
-        event: Option<String>,
-        conditions: Option<Value>,
-        action: Option<Value>,
+        new_tag: NewTag,
     ) -> Result<Tag, sqlx::Error> {
+        let NewTag {
+            name,
+            event,
+            conditions,
+            action,
+        } = new_tag;
         let id = Uuid::new_v4().to_string()[..8].to_string();
 
         let tag = Tag {
             id: id.clone(),
             container_id,
-            name: name.unwrap_or_else(|| "Unnamed Tag".into()),
-            event: event.unwrap_or_else(|| "click".into()),
-            conditions: conditions.unwrap_or_else(|| serde_json::json!([])),
-            action: action.unwrap_or_else(
-                || serde_json::json!({"type": "track", "eventName": "event_fired"}),
-            ),
+            name,
+            event,
+            conditions,
+            action,
         };
         let conditions_json = tag.conditions.to_string();
         let action_json = tag.action.to_string();
@@ -128,39 +163,33 @@ impl Service {
         Ok(tag)
     }
 
-    pub async fn list_tags(&self, cid: &str) -> Result<Vec<Tag>, sqlx::Error> {
-        let rows = sqlx::query!(
-            r#"
-        SELECT id, container_id, name, event, conditions_json, action_json
-        FROM tags
-        WHERE container_id = ?
-        "#,
+    pub async fn list_tags(
+        &self,
+        cid: &str,
+        pagination: PaginationRequest,
+    ) -> Result<Paginated<Tag>, sqlx::Error> {
+        let paginated = paginate!(
+            &self.pool,
+            Tag,
+            pagination,
+            "SELECT id, container_id, name, event, conditions_json, action_json FROM tags WHERE container_id = ?",
             cid
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        );
 
-        Ok(rows
-            .into_iter()
-            .map(|r| Tag {
-                id: r.id,
-                container_id: r.container_id,
-                name: r.name,
-                event: r.event,
-                conditions: serde_json::from_str(&r.conditions_json).unwrap_or_default(),
-                action: serde_json::from_str(&r.action_json).unwrap_or_default(),
-            })
-            .collect())
+        Ok(paginated)
     }
 
     pub async fn update_tag(
         &self,
         tid: &str,
-        name: Option<String>,
-        event: Option<String>,
-        conditions: Option<Value>,
-        action: Option<Value>,
+        tag_update: TagUpdate,
     ) -> Result<Option<Tag>, sqlx::Error> {
+        let TagUpdate {
+            name,
+            event,
+            conditions,
+            action,
+        } = tag_update;
         let existing = sqlx::query!(
             r#"
         SELECT id, container_id, name, event, conditions_json, action_json
@@ -295,29 +324,15 @@ impl Service {
         };
     }
 
-    pub async fn create_track(&self, payload: Value) -> Track {
+    pub async fn create_track(&self, payload: NewTrack) -> Track {
         let now = Utc::now();
 
         let track = Track {
             id: Uuid::new_v4().to_string()[..8].to_string(),
-            container_id: payload
-                .get("containerId")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or("no-container".to_owned()),
-            event: payload
-                .get("event")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-                .unwrap_or("no-event".to_owned()),
-            timestamp: payload
-                .get("timestamp")
-                .and_then(|v| v.as_f64())
-                .unwrap_or_else(|| now.timestamp_millis() as f64),
-            data: payload
-                .get("data")
-                .cloned()
-                .unwrap_or(Value::Object(Default::default())),
+            container_id: payload.container_id,
+            event: payload.event,
+            timestamp: payload.timestamp,
+            data: payload.data,
             received_at: now.to_rfc3339(),
         };
 
@@ -330,10 +345,16 @@ impl Service {
         track
     }
 
-    pub async fn list_tracks(&self, container_id: Option<&str>) -> Result<Vec<Track>, sqlx::Error> {
+    pub async fn list_tracks(
+        &self,
+        container_id: Option<&str>,
+        pagination: PaginationRequest,
+    ) -> Result<Paginated<Track>, sqlx::Error> {
         let rows = if let Some(cid) = container_id {
-            sqlx::query_as!(
-                TrackRow,
+            paginate!(
+                &self.pool,
+                Track,
+                pagination.clone(),
                 r#"
             SELECT id, container_id, event, timestamp, data_json, received_at
             FROM tracks
@@ -342,32 +363,19 @@ impl Service {
             "#,
                 cid
             )
-            .fetch_all(&self.pool)
-            .await?
         } else {
-            sqlx::query_as!(
-                TrackRow,
+            paginate!(
+                &self.pool,
+                Track,
+                pagination,
                 r#"
             SELECT id, container_id, event, timestamp, data_json, received_at
             FROM tracks
             ORDER BY rowid ASC
             "#
             )
-            .fetch_all(&self.pool)
-            .await?
         };
-
-        Ok(rows
-            .into_iter()
-            .map(|r| Track {
-                id: r.id,
-                container_id: r.container_id,
-                event: r.event,
-                timestamp: r.timestamp,
-                data: serde_json::from_str(&r.data_json).unwrap_or_default(),
-                received_at: r.received_at,
-            })
-            .collect())
+        Ok(rows)
     }
 }
 fn parse_conditions(raw: &str) -> Vec<Value> {

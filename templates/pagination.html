@@ -1,0 +1,9 @@
+<div>
+    Page {{ pagination.req.page }} of {{ pagination.pages }} pages.
+    {% if pagination.previous %}
+    <a href="?page={{ pagination.previous.page }}&limit={{ pagination.previous.limit }}">Next</a>
+    {% endif %}
+    {% if pagination.next %}
+    <a href="?page={{ pagination.next.page }}&limit={{ pagination.next.limit }}">Next</a>
+    {% endif %}
+</div>

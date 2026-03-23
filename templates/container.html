@@ -12,7 +12,8 @@
 </div>
 
 <div class="breadcrumb" style="margin-bottom:1.5rem;">
-  <a href="/">Containers</a> / {{ container.name }} <span style="color:var(--text-dim);"> — ID: </span><code style="font-family:var(--mono);font-size:.72rem;color:var(--accent);">{{ container.id }}</code>
+  <a href="/">Containers</a> / {{ container.name }} <span style="color:var(--text-dim);"> — ID: </span><code
+    style="font-family:var(--mono);font-size:.72rem;color:var(--accent);">{{ container.id }}</code>
 </div>
 
 <div style="display:grid;grid-template-columns:1.4fr 1fr;gap:1.5rem;align-items:start;">
@@ -55,7 +56,8 @@
             <code>{{ tag.action.eventName }}</code>
           </td>
           <td>
-            <form action="/admin/tags/{{ tag.id }}/delete" method="POST" onsubmit="return confirm('Delete tag {{ tag.name }}?')">
+            <form action="/admin/tags/{{ tag.id }}/delete" method="POST"
+              onsubmit="return confirm('Delete tag {{ tag.name }}?')">
               <button type="submit" class="btn btn-danger">Delete</button>
             </form>
           </td>
@@ -63,6 +65,7 @@
         {% endfor %}
       </tbody>
     </table>
+    {% include 'pagination.html' %}
     {% else %}
     <div class="empty">No tags defined for this container</div>
     {% endif %}

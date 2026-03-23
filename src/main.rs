@@ -6,11 +6,12 @@ mod admin_handlers;
 mod config;
 mod handlers;
 mod models;
+mod pagination;
 mod service;
 use crate::config::{admin_routes, api_routes};
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    let pool = sqlx::SqlitePool::connect("sqlite:database.db")
+    let pool = sqlx::SqlitePool::connect("sqlite:database.db/?mode=rwc")
         .await
         .expect("DB connect failed");
 
