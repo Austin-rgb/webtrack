@@ -3,9 +3,15 @@ use serde_json::Value;
 
 use crate::{
     models::AppState,
-    service::{NewTag, NewTrack, TagUpdate},
+    service::{Error, NewTag, NewTrack, TagUpdate},
 };
 use pagination::PaginationRequest;
+
+impl From<Error> for HttpResponse {
+    fn from(_value: Error) -> Self {
+        HttpResponse::InternalServerError().finish()
+    }
+}
 
 #[get("/containers")]
 async fn list_containers(
@@ -19,7 +25,7 @@ async fn list_containers(
             return HttpResponse::InternalServerError().finish();
         }
     };
-    HttpResponse::Ok().json(res.0)
+    HttpResponse::Ok().json(res)
 }
 
 #[post("/containers")]
@@ -40,10 +46,7 @@ async fn get_container(data: web::Data<AppState>, path: web::Path<String>) -> im
             Some(c) => HttpResponse::Ok().json(c),
             None => HttpResponse::NotFound().json(serde_json::json!({"error": "Not found"})),
         },
-        Err(e) => {
-            eprintln!("Errror in getting container: {}", e);
-            HttpResponse::InternalServerError().finish()
-        }
+        Err(e) => e.into(),
     }
 }
 
@@ -54,7 +57,7 @@ async fn list_tags(
     pagination: PaginationRequest,
 ) -> impl Responder {
     let tags = data.service.list_tags(&path, pagination).await.unwrap();
-    HttpResponse::Ok().json(tags.0)
+    HttpResponse::Ok().json(tags)
 }
 
 #[post("/containers/{cid}/tags")]
@@ -82,7 +85,7 @@ async fn get_config(
 
     HttpResponse::Ok()
         .insert_header(("Access-Control-Allow-Origin", "*"))
-        .json(tags.0)
+        .json(tags.items)
 }
 
 #[put("/tags/{tid}")]
@@ -133,5 +136,5 @@ async fn list_tracks(
 
     let tracks = data.service.list_tracks(cid, pagination).await.unwrap();
 
-    HttpResponse::Ok().json(tracks.0)
+    HttpResponse::Ok().json(tracks)
 }

@@ -23,8 +23,8 @@ IF NOT EXISTS tags
             container_id TEXT NOT NULL,
             name TEXT NOT NULL,
             event TEXT NOT NULL,
-            conditions_json TEXT NOT NULL,
-            action_json TEXT NOT NULL,
+            conditions TEXT NOT NULL,
+            action TEXT NOT NULL,
             FOREIGN KEY
 (container_id) REFERENCES containers
 (id) ON

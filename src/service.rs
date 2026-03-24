@@ -1,49 +1,29 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sqlx::QueryBuilder;
-use sqlx::SqlitePool;
-use sqlx::prelude::FromRow;
+use sqlx::{QueryBuilder, SqlitePool, prelude::FromRow};
 use std::sync::Arc;
 use tokio::sync::{Mutex, Notify};
 
 use uuid::Uuid;
 
-use pagination::Paginated;
-use pagination::PaginationRequest;
-use pagination::PaginationResponse;
-use pagination::paginate;
+use pagination::{Paginated, PaginationRequest, PaginationResponse, paginate};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug)]
+pub enum Error {
+    Db(sqlx::Error),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(value: sqlx::Error) -> Self {
+        eprintln!("Error from database: {}", value);
+        Self::Db(value)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct Container {
     id: String,
     name: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, FromRow)]
-pub struct Tag {
-    id: String,
-    container_id: String,
-    name: String,
-    event: String,
-    conditions: String,
-    action: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, FromRow)]
-pub struct NewTag {
-    name: String,
-    event: String,
-    conditions: String,
-    action: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, FromRow)]
-pub struct TagUpdate {
-    name: Option<String>,
-    event: Option<String>,
-    conditions: Option<String>,
-    action: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
@@ -70,6 +50,112 @@ pub struct Service {
     notify: Arc<Notify>,
 }
 
+mod api_model {
+    use serde::{Deserialize, Serialize};
+    use serde_json::{from_str, to_string};
+
+    use crate::service::db_model;
+
+    #[derive(Debug, Serialize, Deserialize, Clone)]
+    pub struct Condition {
+        pub field: String,
+        pub operator: String,
+        pub value: String,
+    }
+
+    impl ToString for Condition {
+        fn to_string(&self) -> String {
+            to_string(self).unwrap()
+        }
+    }
+
+    #[derive(Debug, Serialize, Deserialize, Clone)]
+    pub struct Tag {
+        pub id: String,
+        pub container_id: String,
+        pub name: String,
+        pub event: String,
+        pub conditions: Vec<Condition>,
+        pub action: String,
+    }
+
+    impl From<&db_model::Tag> for Tag {
+        fn from(value: &db_model::Tag) -> Self {
+            let db_model::Tag {
+                id,
+                container_id,
+                name,
+                event,
+                conditions,
+                action,
+            } = value;
+            Self {
+                id: id.to_string(),
+                container_id: container_id.to_string(),
+                name: name.to_string(),
+                event: event.to_string(),
+                conditions: from_str(&conditions).unwrap(),
+                action: action.to_string(),
+            }
+        }
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct NewTag {
+        pub name: String,
+        pub event: String,
+        pub conditions: Vec<Condition>,
+        pub action: String,
+    }
+
+    #[derive(Debug, Serialize, Deserialize)]
+    pub struct TagUpdate {
+        pub name: Option<String>,
+        pub event: Option<String>,
+        pub conditions: Option<Vec<Condition>>,
+        pub action: Option<String>,
+    }
+}
+
+pub use api_model::{NewTag, Tag, TagUpdate};
+
+mod db_model {
+    use sqlx::prelude::FromRow;
+
+    use crate::service::api_model;
+
+    #[derive(Debug, FromRow, Clone)]
+    pub struct Tag {
+        pub id: String,
+        pub container_id: String,
+        pub name: String,
+        pub event: String,
+        pub conditions: String,
+        pub action: String,
+    }
+
+    impl From<api_model::Tag> for Tag {
+        fn from(value: api_model::Tag) -> Self {
+            let api_model::Tag {
+                id,
+                container_id,
+                name,
+                event,
+                conditions,
+                action,
+            } = value;
+            Self {
+                id,
+                container_id,
+                name,
+                event,
+                conditions: conditions.iter().map(|c| c.to_string()).collect(),
+                action,
+            }
+        }
+    }
+}
+
 impl Service {
     pub fn new(pool: SqlitePool) -> Arc<Self> {
         Arc::new(Self {
@@ -78,7 +164,7 @@ impl Service {
             notify: Arc::new(Notify::new()),
         })
     }
-    pub async fn create_container(&self, name: Option<String>) -> Result<Container, sqlx::Error> {
+    pub async fn create_container(&self, name: Option<String>) -> Result<Container, Error> {
         let id = Uuid::new_v4().to_string()[..8].to_string();
         let name = name.unwrap_or_else(|| "Unnamed".to_string());
 
@@ -89,7 +175,7 @@ impl Service {
         Ok(Container { id, name })
     }
 
-    pub async fn get_container(&self, cid: &str) -> Result<Option<Container>, sqlx::Error> {
+    pub async fn get_container(&self, cid: &str) -> Result<Option<Container>, Error> {
         let row = sqlx::query_as!(
             Container,
             "SELECT id, name FROM containers WHERE id = ?",
@@ -105,21 +191,14 @@ impl Service {
         &self,
         pagination: PaginationRequest,
     ) -> Result<Paginated<Container>, sqlx::Error> {
-        let count = sqlx::query_scalar!("SELECT COUNT(*) FROM containers")
-            .fetch_one(&self.pool)
-            .await?;
-        let rows = sqlx::query_as!(
+        let paginated = paginate!(
+            &self.pool,
             Container,
-            "SELECT id, name FROM containers LIMIT ?",
-            pagination.limit
-        )
-        .fetch_all(&self.pool)
-        .await?;
+            pagination,
+            "SELECT id, name FROM containers"
+        );
 
-        Ok(Paginated(
-            rows,
-            PaginationResponse::new(count as u32, pagination),
-        ))
+        Ok(paginated)
     }
 
     pub async fn create_tag(
@@ -143,11 +222,11 @@ impl Service {
             conditions,
             action,
         };
-        let conditions_json = tag.conditions.to_string();
+        let conditions_json: String = tag.conditions.iter().map(|c| c.to_string()).collect();
         let action_json = tag.action.to_string();
         sqlx::query!(
             r#"
-        INSERT INTO tags (id, container_id, name, event, conditions_json, action_json)
+        INSERT INTO tags (id, container_id, name, event, conditions, action)
         VALUES (?, ?, ?, ?, ?, ?)
         "#,
             tag.id,
@@ -167,32 +246,32 @@ impl Service {
         &self,
         cid: &str,
         pagination: PaginationRequest,
-    ) -> Result<Paginated<Tag>, sqlx::Error> {
+    ) -> Result<Paginated<Tag>, Error> {
         let paginated = paginate!(
             &self.pool,
-            Tag,
+            db_model::Tag,
             pagination,
-            "SELECT id, container_id, name, event, conditions_json, action_json FROM tags WHERE container_id = ?",
+            "SELECT id, container_id, name, event, conditions, action FROM tags WHERE container_id = ?",
             cid
         );
 
-        Ok(paginated)
+        Ok(Paginated {
+            items: paginated.items.iter().map(Into::into).collect(),
+            pagination: paginated.pagination,
+        })
     }
 
-    pub async fn update_tag(
-        &self,
-        tid: &str,
-        tag_update: TagUpdate,
-    ) -> Result<Option<Tag>, sqlx::Error> {
+    pub async fn update_tag(&self, tid: &str, tag_update: TagUpdate) -> Result<Option<Tag>, Error> {
         let TagUpdate {
             name,
             event,
             conditions,
             action,
         } = tag_update;
-        let existing = sqlx::query!(
+        let existing = sqlx::query_as!(
+            db_model::Tag,
             r#"
-        SELECT id, container_id, name, event, conditions_json, action_json
+        SELECT id, container_id, name, event, conditions, action
         FROM tags WHERE id = ?
         "#,
             tid
@@ -203,15 +282,7 @@ impl Service {
         let Some(row) = existing else {
             return Ok(None);
         };
-
-        let mut tag = Tag {
-            id: row.id,
-            container_id: row.container_id,
-            name: row.name,
-            event: row.event,
-            conditions: serde_json::from_str(&row.conditions_json).unwrap_or_default(),
-            action: serde_json::from_str(&row.action_json).unwrap_or_default(),
-        };
+        let mut tag: Tag = (&row).into();
 
         if let Some(v) = name {
             tag.name = v;
@@ -226,13 +297,13 @@ impl Service {
             tag.action = v;
         }
 
-        let conditions_json = tag.conditions.to_string();
+        let conditions_json = row.conditions;
         let action_json = tag.action.to_string();
 
         sqlx::query!(
             r#"
         UPDATE tags
-        SET name = ?, event = ?, conditions_json = ?, action_json = ?
+        SET name = ?, event = ?, conditions = ?, action = ?
         WHERE id = ?
         "#,
             tag.name,
@@ -247,10 +318,11 @@ impl Service {
         Ok(Some(tag))
     }
 
-    pub async fn delete_tag(&self, tid: &str) -> Result<(bool, Option<Tag>), sqlx::Error> {
-        let row = sqlx::query!(
+    pub async fn delete_tag(&self, tid: &str) -> Result<(bool, Option<Tag>), Error> {
+        let row = sqlx::query_as!(
+            db_model::Tag,
             r#"
-        SELECT id, container_id, name, event, conditions_json, action_json
+        SELECT id, container_id, name, event, conditions, action
         FROM tags WHERE id = ?
         "#,
             tid
@@ -258,24 +330,17 @@ impl Service {
         .fetch_optional(&self.pool)
         .await?;
 
-        let Some(r) = row else {
+        let Some(_r) = row.clone() else {
             return Ok((false, None));
         };
 
-        let tag = Tag {
-            id: r.id,
-            container_id: r.container_id,
-            name: r.name,
-            event: r.event,
-            conditions: serde_json::from_str(&r.conditions_json).unwrap_or_default(),
-            action: serde_json::from_str(&r.action_json).unwrap_or_default(),
-        };
+        let tag = row.unwrap();
 
         sqlx::query!("DELETE FROM tags WHERE id = ?", tid)
             .execute(&self.pool)
             .await?;
 
-        Ok((true, Some(tag)))
+        Ok((true, Some((&tag).into())))
     }
 
     pub fn start_worker(self: Arc<Self>) {
@@ -377,20 +442,4 @@ impl Service {
         };
         Ok(rows)
     }
-}
-fn parse_conditions(raw: &str) -> Vec<Value> {
-    raw.lines()
-        .filter_map(|line| {
-            let parts: Vec<_> = line.split(',').map(|p| p.trim()).collect();
-            if parts.len() == 3 {
-                Some(serde_json::json!({
-                    "field": parts[0],
-                    "operator": parts[1],
-                    "value": parts[2]
-                }))
-            } else {
-                None
-            }
-        })
-        .collect()
 }
