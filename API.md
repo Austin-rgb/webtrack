@@ -90,7 +90,18 @@ All fields are optional.
 ```
 
 **Paginated<T>**
-The handlers currently return the `Paginated<T>` wrapper from the `pagination` crate. It contains the list of items plus pagination metadata. Shape depends on the serializer for `Paginated<T>`.
+```json
+{
+  "items": [T],
+  "pagination": {
+    "pages": 0,
+    "req": {
+      "page": 1,
+      "limit": 100
+    }
+  }
+}
+```
 
 ## Endpoints
 
@@ -148,7 +159,7 @@ Response:
 - `500 Internal Server Error`
 
 ### GET `/containers/{cid}/config`
-Alias for listing tags with CORS enabled.
+Alias for listing tags with CORS enabled. Returns only the items array (no pagination metadata).
 
 Query parameters:
 - `page`
