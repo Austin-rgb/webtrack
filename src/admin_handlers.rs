@@ -2,7 +2,8 @@ use actix_web::{HttpResponse, Responder, web};
 use std::collections::HashMap;
 use tera::Context;
 
-use crate::{models::AppState, pagination::PaginationRequest};
+use crate::models::AppState;
+use pagination::{PaginationContext, PaginationRequest};
 
 pub async fn admin_create_container(
     data: web::Data<AppState>,
@@ -58,18 +59,28 @@ pub async fn admin_tracks(
 ) -> impl Responder {
     let cid = query.get("containerId").map(|s| s.as_str());
 
-    let tracks = data
-        .service
-        .list_tracks(cid, pagination.clone())
-        .await
-        .unwrap();
+    let tracks = match data.service.list_tracks(cid, pagination.clone()).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error getting tracks: {}", e);
+            return HttpResponse::InternalServerError().finish();
+        }
+    };
 
-    let containers = data.service.list_containers(pagination).await.unwrap();
+    let containers = match data.service.list_containers(pagination).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error getting containers: {}", e);
+            return HttpResponse::InternalServerError().finish();
+        }
+    };
 
     let mut ctx = Context::new();
+    let pagination_ctx = PaginationContext::new(tracks.1);
     ctx.insert("tracks", &tracks.0);
     ctx.insert("containers", &containers.0);
     ctx.insert("selected", &cid);
+    ctx.insert("pagination", &pagination_ctx);
 
     let body = data.tera.render("tracks.html", &ctx).unwrap();
     HttpResponse::Ok().body(body)

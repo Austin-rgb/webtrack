@@ -9,10 +9,10 @@ use tokio::sync::{Mutex, Notify};
 
 use uuid::Uuid;
 
-use crate::paginate;
-use crate::pagination::Paginated;
-use crate::pagination::PaginationRequest;
-use crate::pagination::PaginationResponse;
+use pagination::Paginated;
+use pagination::PaginationRequest;
+use pagination::PaginationResponse;
+use pagination::paginate;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Container {
@@ -302,7 +302,7 @@ impl Service {
         drop(buffer);
 
         let mut qb = QueryBuilder::new(
-            "INSERT INTO tracks (id, container_id, event, timestamp, data_json, received_at) ",
+            "INSERT INTO tracks (id, container_id, event, timestamp, data, received_at) ",
         );
 
         qb.push_values(batch.iter(), |mut b, t| {
@@ -356,7 +356,7 @@ impl Service {
                 Track,
                 pagination.clone(),
                 r#"
-            SELECT id, container_id, event, timestamp, data_json, received_at
+            SELECT id, container_id, event, timestamp, data, received_at
             FROM tracks
             WHERE container_id = ?
             ORDER BY rowid ASC
@@ -369,7 +369,7 @@ impl Service {
                 Track,
                 pagination,
                 r#"
-            SELECT id, container_id, event, timestamp, data_json, received_at
+            SELECT id, container_id, event, timestamp, data, received_at
             FROM tracks
             ORDER BY rowid ASC
             "#

@@ -6,7 +6,7 @@ IF NOT EXISTS tracks
             container_id TEXT NOT NULL,
             event TEXT NOT NULL,
             timestamp REAL NOT NULL,
-            data_json TEXT NOT NULL,
+            data TEXT NOT NULL,
             received_at TEXT NOT NULL
         );
 

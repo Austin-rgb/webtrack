@@ -6,7 +6,6 @@ mod admin_handlers;
 mod config;
 mod handlers;
 mod models;
-mod pagination;
 mod service;
 use crate::config::{admin_routes, api_routes};
 #[actix_web::main]

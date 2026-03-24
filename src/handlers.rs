@@ -1,62 +1,11 @@
-use std::future::{Ready, ready};
-
-use actix_web::{
-    Error, FromRequest, HttpResponse, Responder, delete, get, post, put,
-    web::{self, Query},
-};
-use serde::Deserialize;
+use actix_web::{HttpResponse, Responder, delete, get, post, put, web};
 use serde_json::Value;
 
 use crate::{
     models::AppState,
-    pagination::PaginationRequest,
     service::{NewTag, NewTrack, TagUpdate},
 };
-
-#[derive(Deserialize)]
-struct SafePaginationRequest {
-    page: Option<String>,
-    limit: Option<String>,
-}
-
-impl FromRequest for PaginationRequest {
-    type Error = Error;
-
-    type Future = Ready<Result<Self, Self::Error>>;
-
-    fn from_request(
-        req: &actix_web::HttpRequest,
-        payload: &mut actix_web::dev::Payload,
-    ) -> Self::Future {
-        let safe_pagination_request: Query<SafePaginationRequest> =
-            Query::from_query(req.query_string()).unwrap();
-
-        let spg = safe_pagination_request.into_inner();
-        let limit = if let Some(limit) = spg.limit {
-            match limit.parse::<u32>() {
-                Ok(v) => {
-                    if v < 1000 {
-                        v
-                    } else {
-                        1000
-                    }
-                }
-                Err(_) => 100,
-            }
-        } else {
-            100
-        };
-        let page = if let Some(limit) = spg.page {
-            match limit.parse::<u32>() {
-                Ok(v) => v,
-                Err(_) => 0,
-            }
-        } else {
-            0
-        };
-        ready(Ok(Self { limit, page }))
-    }
-}
+use pagination::PaginationRequest;
 
 #[get("/containers")]
 async fn list_containers(
