@@ -734,18 +734,14 @@ function renderPagination(containerId, pagination, loadFn) {
     el.innerHTML = "";
     return;
   }
-
-  let html = `<span class="pagination-info">Page ${currentPage} of ${pages}</span>`;
-  html += `<button class="page-btn" ${currentPage <= 1 ? "disabled" : ""} onclick="${loadFn.name}(${currentPage - 1})">‹</button>`;
-
-  for (let i = 1; i <= Math.min(pages, 7); i++) {
-    html += `<button class="page-btn ${i === currentPage ? "active" : ""}" onclick="${loadFn.name}(${i})">${i}</button>`;
-  }
-  if (pages > 7)
-    html += `<span class="page-btn" style="cursor:default;opacity:.4">…</span>`;
-
-  html += `<button class="page-btn" ${currentPage >= pages ? "disabled" : ""} onclick="${loadFn.name}(${currentPage + 1})">›</button>`;
+  let html = `<pagination-footer pages="${pages}" page="${currentPage}" mode="spa"></pagination-footer>`;
   el.innerHTML = html;
+  el.querySelector("pagination-footer").addEventListener(
+    "page-change-request",
+    (e) => {
+      loadFn(e.detail.page);
+    },
+  );
 }
 
 async function refreshAll() {
