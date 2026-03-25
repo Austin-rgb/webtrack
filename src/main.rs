@@ -1,13 +1,11 @@
-use actix_web::{App, HttpServer, web};
-use tera::Tera;
-
 use crate::{models::AppState, service::Service};
-mod admin_handlers;
+use actix_files::Files;
+use actix_web::{App, HttpServer, web};
 mod config;
 mod handlers;
 mod models;
 mod service;
-use crate::config::{admin_routes, api_routes};
+use crate::config::api_routes;
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     let pool = sqlx::SqlitePool::connect("sqlite:database.db/?mode=rwc")
@@ -17,15 +15,13 @@ async fn main() -> std::io::Result<()> {
     let service = Service::new(pool);
     service.clone().start_worker();
 
-    let tera = Tera::new("templates/**/*").unwrap();
-
-    let state = web::Data::new(AppState { service, tera });
+    let state = web::Data::new(AppState { service });
 
     HttpServer::new(move || {
         App::new()
             .app_data(state.clone())
             .configure(api_routes)
-            .configure(admin_routes)
+            .service(Files::new("", "./frontend").index_file("index.html"))
     })
     .bind(("0.0.0.0", 5000))?
     .run()

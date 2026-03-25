@@ -52,7 +52,7 @@ pub struct Service {
 
 mod api_model {
     use serde::{Deserialize, Serialize};
-    use serde_json::{from_str, to_string};
+    use serde_json::from_str;
 
     use crate::service::db_model;
 
@@ -61,12 +61,6 @@ mod api_model {
         pub field: String,
         pub operator: String,
         pub value: String,
-    }
-
-    impl ToString for Condition {
-        fn to_string(&self) -> String {
-            to_string(self).unwrap()
-        }
     }
 
     #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -89,12 +83,22 @@ mod api_model {
                 conditions,
                 action,
             } = value;
+            let cs: Vec<Condition> = match from_str(&conditions) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!(
+                        "Error in serializing Vec<Condition> : string = {} , error = {}",
+                        conditions, e
+                    );
+                    Vec::new()
+                }
+            };
             Self {
                 id: id.to_string(),
                 container_id: container_id.to_string(),
                 name: name.to_string(),
                 event: event.to_string(),
-                conditions: from_str(&conditions).unwrap(),
+                conditions: cs,
                 action: action.to_string(),
             }
         }
@@ -120,6 +124,7 @@ mod api_model {
 pub use api_model::{NewTag, Tag, TagUpdate};
 
 mod db_model {
+    use serde_json::to_string;
     use sqlx::prelude::FromRow;
 
     use crate::service::api_model;
@@ -149,7 +154,7 @@ mod db_model {
                 container_id,
                 name,
                 event,
-                conditions: conditions.iter().map(|c| c.to_string()).collect(),
+                conditions: to_string(&conditions).unwrap(),
                 action,
             }
         }
@@ -222,19 +227,18 @@ impl Service {
             conditions,
             action,
         };
-        let conditions_json: String = tag.conditions.iter().map(|c| c.to_string()).collect();
-        let action_json = tag.action.to_string();
+        let _tag: db_model::Tag = tag.clone().into();
         sqlx::query!(
             r#"
         INSERT INTO tags (id, container_id, name, event, conditions, action)
         VALUES (?, ?, ?, ?, ?, ?)
         "#,
-            tag.id,
-            tag.container_id,
-            tag.name,
-            tag.event,
-            conditions_json,
-            action_json
+            _tag.id,
+            _tag.container_id,
+            _tag.name,
+            _tag.event,
+            _tag.conditions,
+            _tag.action
         )
         .execute(&self.pool)
         .await?;
@@ -297,19 +301,17 @@ impl Service {
             tag.action = v;
         }
 
-        let conditions_json = row.conditions;
-        let action_json = tag.action.to_string();
-
+        let _tag: db_model::Tag = tag.clone().into();
         sqlx::query!(
             r#"
         UPDATE tags
         SET name = ?, event = ?, conditions = ?, action = ?
         WHERE id = ?
         "#,
-            tag.name,
-            tag.event,
-            conditions_json,
-            action_json,
+            _tag.name,
+            _tag.event,
+            _tag.conditions,
+            _tag.action,
             tid
         )
         .execute(&self.pool)
